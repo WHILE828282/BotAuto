@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 
 from aiogram import Bot, Dispatcher
 from aiogram.types import BotCommand
@@ -33,11 +34,20 @@ async def main() -> None:
         BotCommand(command="help", description="Как подключить"),
     ])
 
-    task = asyncio.create_task(cleanup_loop(db, config.retention_days))
+    tasks = [asyncio.create_task(cleanup_loop(db, config.retention_days))]
+    # RUN_SECONDS: корректно остановиться через N секунд (для GitHub Actions)
+    run_seconds = int(os.getenv("RUN_SECONDS", "0"))
+    if run_seconds > 0:
+        async def stop_later() -> None:
+            await asyncio.sleep(run_seconds)
+            logging.info("RUN_SECONDS истекло, останавливаюсь")
+            await dp.stop_polling()
+        tasks.append(asyncio.create_task(stop_later()))
     try:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
-        task.cancel()
+        for t in tasks:
+            t.cancel()
         await db.close()
         await bot.session.close()
 
