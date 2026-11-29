@@ -24,13 +24,24 @@ def kb(*rows: list[Btn]) -> InlineKeyboardMarkup:
 
 
 BACK = [Btn(text="← Назад", callback_data="nav:home")]
+# открывает редактирование своего профиля, оттуда — «Автоматизация чатов»
+PROFILE_URL = "tg://settings/edit_profile"
+PROFILE_BTN = Btn(text="Открыть профиль", url=PROFILE_URL)
+
+
+def without_deeplinks(markup: InlineKeyboardMarkup | None) -> InlineKeyboardMarkup | None:
+    """Убирает кнопки с tg://-ссылками — на случай, если клиент их не принял."""
+    if not markup:
+        return markup
+    rows = [[b for b in row if not (b.url or "").startswith("tg://")] for row in markup.inline_keyboard]
+    return InlineKeyboardMarkup(inline_keyboard=[r for r in rows if r])
 
 
 def home_kb(connected: bool) -> InlineKeyboardMarkup:
     if connected:
         return kb([Btn(text="Уведомления", callback_data="nav:settings"),
                    Btn(text="Как это работает", callback_data="nav:about")])
-    return kb([Btn(text="Как подключить", callback_data="nav:howto")],
+    return kb([PROFILE_BTN, Btn(text="Как подключить", callback_data="nav:howto")],
               [Btn(text="Как это работает", callback_data="nav:about")])
 
 
@@ -49,7 +60,7 @@ def settings_kb(s: UserSettings) -> InlineKeyboardMarkup:
 async def render(page: str, user_id: int, db: Database, bot: Bot) -> tuple[str, InlineKeyboardMarkup]:
     if page == "howto":
         me = await bot.me()
-        return t.howto(me.username), kb(BACK)
+        return t.howto(me.username), kb([PROFILE_BTN], BACK)
     if page == "about":
         return t.ABOUT, kb(BACK)
     if page == "settings":
@@ -68,11 +79,16 @@ async def cmd_start(message: Message, db: Database, bot: Bot) -> None:
 async def send_with_banner(message: Message, text: str, markup: InlineKeyboardMarkup) -> None:
     global _banner_id
     if not BANNER.exists():
-        await message.answer(text, reply_markup=markup)
+        await safe_answer(message, text, markup)
         return
-    sent = await message.answer_photo(
-        _banner_id or FSInputFile(BANNER), caption=text, reply_markup=markup
-    )
+    try:
+        sent = await message.answer_photo(
+            _banner_id or FSInputFile(BANNER), caption=text, reply_markup=markup
+        )
+    except TelegramBadRequest:
+        sent = await message.answer_photo(
+            _banner_id or FSInputFile(BANNER), caption=text, reply_markup=without_deeplinks(markup)
+        )
     if sent.photo:
         _banner_id = sent.photo[-1].file_id
 
@@ -80,23 +96,38 @@ async def send_with_banner(message: Message, text: str, markup: InlineKeyboardMa
 @router.message(Command("settings"))
 async def cmd_settings(message: Message, db: Database, bot: Bot) -> None:
     text, markup = await render("settings", message.from_user.id, db, bot)
-    await message.answer(text, reply_markup=markup)
+    await safe_answer(message, text, markup)
 
 
 @router.message(Command("help"))
 async def cmd_help(message: Message, db: Database, bot: Bot) -> None:
     text, markup = await render("howto", message.from_user.id, db, bot)
-    await message.answer(text, reply_markup=markup)
+    await safe_answer(message, text, markup)
+
+
+async def safe_answer(message: Message, text: str, markup: InlineKeyboardMarkup) -> None:
+    try:
+        await message.answer(text, reply_markup=markup)
+    except TelegramBadRequest:
+        await message.answer(text, reply_markup=without_deeplinks(markup))
+
+
+async def _edit(cb: CallbackQuery, text: str, markup: InlineKeyboardMarkup | None) -> None:
+    if cb.message.photo:
+        await cb.message.edit_caption(caption=text, reply_markup=markup)
+    else:
+        await cb.message.edit_text(text, reply_markup=markup)
 
 
 async def _show(cb: CallbackQuery, text: str, markup: InlineKeyboardMarkup) -> None:
     try:
-        if cb.message.photo:
-            await cb.message.edit_caption(caption=text, reply_markup=markup)
-        else:
-            await cb.message.edit_text(text, reply_markup=markup)
-    except TelegramBadRequest:  # "message is not modified"
-        pass
+        await _edit(cb, text, markup)
+    except TelegramBadRequest as e:
+        if "not modified" not in str(e):
+            try:
+                await _edit(cb, text, without_deeplinks(markup))
+            except TelegramBadRequest:
+                pass
     await cb.answer()
 
 
