@@ -67,7 +67,7 @@ async def _maybe_save_timed(message: Message, bot: Bot, db: Database, owner_id: 
     if not (await db.get_settings(owner_id)).save_timed:
         return
     sender = t.who(_name(reply), reply.from_user.id if reply.from_user else None)
-    caption = f"<b>{TIMED_TITLES[media_type]}</b> · {sender}"
+    caption = t.timed(sender, TIMED_TITLES[media_type])
     try:
         await send_media(bot, owner_id, media_type, file_id, caption, download=True)
     except Exception:
@@ -89,8 +89,9 @@ async def on_edited(message: Message, bot: Bot, db: Database) -> None:
         if (await db.get_settings(owner_id)).notify_edits:
             text = t.edited(
                 t.who(old.from_name, old.from_id),
-                t.quote(old.text, MEDIA_LABELS.get(old.media_type), strike=True),
+                t.quote(old.text, MEDIA_LABELS.get(old.media_type)),
                 t.quote(new.text, MEDIA_LABELS.get(new.media_type)),
+                old.created_at,
             )
             await bot.send_message(owner_id, text[:4096])
             if old.file_id and old.file_id != new.file_id:
@@ -120,33 +121,28 @@ async def on_deleted(event: BusinessMessagesDeleted, bot: Bot, db: Database) -> 
 
     found.sort(key=lambda m: m.message_id)
     sender = t.who(found[0].from_name, found[0].from_id)
-    media = [m for m in found if m.file_id]
-    plain = [m for m in found if not m.file_id]
 
-    # Одно сообщение — подробно; несколько — одним списком, чтобы не спамить
+    # Одно сообщение — подробно, с медиа
     if len(found) == 1:
         m = found[0]
-        if m.file_id:
-            if await _try_send_media(bot, owner_id, m, t.deleted(sender, t.quote(m.text) if m.text else "", m.created_at)):
-                return
-        body = t.quote(m.text, MEDIA_LABELS.get(m.media_type))
-        await bot.send_message(owner_id, t.deleted(sender, body, m.created_at)[:4096])
+        if m.file_id and await _try_send_media(
+            bot, owner_id, m, t.deleted_caption(sender, m.text, m.created_at)
+        ):
+            return
+        quoted = t.quote(m.text, MEDIA_LABELS.get(m.media_type))
+        await bot.send_message(owner_id, t.deleted(sender, quoted, m.created_at)[:4096])
         return
 
-    chunk = t.deleted_bulk_header(sender, len(found))
-    for m in plain:
-        part = "\n" + t.quote(m.text)
-        if len(chunk) + len(part) > 4000:
-            await bot.send_message(owner_id, chunk)
-            chunk = ""
-        chunk += part
-    if media:
-        n = len(media)
-        chunk += f"\n<i>+ {n} {t.plural(n, 'вложение', 'вложения', 'вложений')} ниже</i>"
-    await bot.send_message(owner_id, chunk)
-    for m in media:
-        if not await _try_send_media(bot, owner_id, m, t.quote(m.text) if m.text else None):
-            await bot.send_message(owner_id, t.quote(m.text, MEDIA_LABELS.get(m.media_type)))
+    # Несколько — одним списком, файлы следом
+    items = [(m.created_at, m.text, MEDIA_LABELS.get(m.media_type)) for m in found]
+    while items:
+        part = items[:40]
+        items = items[40:]
+        await bot.send_message(owner_id, t.deleted_bulk(sender, part)[:4096])
+    for m in found:
+        if m.file_id:
+            caption = f"<i>{t.when(m.created_at)}</i>" + (f"\n{t.esc(m.text)}" if m.text else "")
+            await _try_send_media(bot, owner_id, m, caption)
 
 
 async def _try_send_media(bot: Bot, chat_id: int, m: StoredMessage, caption: str | None) -> bool:

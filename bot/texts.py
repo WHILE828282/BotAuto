@@ -76,16 +76,24 @@ def when(ts: int) -> str:
     return dt.strftime("%d.%m, %H:%M")
 
 
-def quote(text: str | None, media_label: str | None = None, strike: bool = False) -> str:
-    parts = []
-    if media_label:
-        parts.append(f"<i>[{media_label}]</i>")
-    if text:
-        body = esc(text)
-        parts.append(f"<s>{body}</s>" if strike else body)
-    inner = " ".join(parts) or "<i>пусто</i>"
-    tag = "blockquote expandable" if text and len(text) > 300 else "blockquote"
-    return f"<{tag}>{inner}</blockquote>"
+def now_hm() -> str:
+    return datetime.now().strftime("%H:%M")
+
+
+def label(media_label: str | None) -> str:
+    return f"<i>{media_label}</i>" if media_label else ""
+
+
+def body(text: str | None, media_label: str | None = None) -> str:
+    """Содержимое сообщения: подпись медиа + текст."""
+    parts = [p for p in (label(media_label), esc(text)) if p]
+    return "\n".join(parts) or "<i>пустое сообщение</i>"
+
+
+def quote(text: str | None, media_label: str | None = None) -> str:
+    inner = body(text, media_label)
+    tag = "blockquote expandable" if len(inner) > 400 else "blockquote"
+    return f"<{tag}>{inner}</{tag.split()[0]}>"
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -96,14 +104,49 @@ def plural(n: int, one: str, few: str, many: str) -> str:
     return many
 
 
-def deleted(sender: str, body: str, sent_at: int) -> str:
-    return f"<b>Удалено</b> · {sender}\n{body}<i>отправлено {when(sent_at)}</i>"
+def footer(sent_at: int, action: str) -> str:
+    return f"<i>отправлено {when(sent_at)} · {action} {now_hm()}</i>"
 
 
-def deleted_bulk_header(sender: str, n: int) -> str:
-    word = plural(n, "сообщение", "сообщения", "сообщений")
-    return f"<b>Удалено {n} {word}</b> · {sender}"
+# 🗑 Ильдар · удалено
+#  ┃ текст
+# отправлено 14:02 · удалено 14:05
+def deleted(sender: str, quoted: str, sent_at: int) -> str:
+    return f"🗑 <b>{sender}</b> · удалено\n{quoted}{footer(sent_at, 'удалено')}"
 
 
-def edited(sender: str, old: str, new: str) -> str:
-    return f"<b>Изменено</b> · {sender}\n{old}{new}"
+def deleted_caption(sender: str, text: str | None, sent_at: int) -> str:
+    return deleted(sender, quote(text) if text else "", sent_at)
+
+
+# 🗑 Ильдар · удалено 3 сообщения
+#  ┃ 14:02  первое
+#  ┃ 14:03  второе
+def deleted_bulk(sender: str, items: list[tuple[int, str | None, str | None]]) -> str:
+    n = len(items)
+    lines = [f"<code>{when(ts)}</code>  {body(text, ml)}" for ts, text, ml in items]
+    inner = "\n".join(lines)
+    tag = "blockquote expandable" if n > 4 or len(inner) > 400 else "blockquote"
+    return (
+        f"🗑 <b>{sender}</b> · удалено {n} {plural(n, 'сообщение', 'сообщения', 'сообщений')}\n"
+        f"<{tag}>{inner}</blockquote>"
+        f"<i>удалено {now_hm()}</i>"
+    )
+
+
+# ✏️ Ильдар · изменено
+# было
+#  ┃ старый текст
+# стало
+#  ┃ новый текст
+def edited(sender: str, old: str, new: str, sent_at: int) -> str:
+    return (
+        f"✏️ <b>{sender}</b> · изменено\n"
+        f"<i>было</i>\n{old}"
+        f"<i>стало</i>\n{new}"
+        f"{footer(sent_at, 'изменено')}"
+    )
+
+
+def timed(sender: str, title: str) -> str:
+    return f"🔥 <b>{sender}</b> · {title.lower()}"
