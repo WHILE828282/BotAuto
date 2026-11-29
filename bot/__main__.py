@@ -3,8 +3,10 @@ import logging
 import os
 
 from aiogram import Bot, Dispatcher
+from aiogram.client.default import DefaultBotProperties
 from aiogram.types import BotCommand
 
+from . import texts
 from .config import load_config
 from .db import Database
 from .handlers import business, user
@@ -24,15 +26,19 @@ async def main() -> None:
     db = Database(config.db_path)
     await db.connect()
 
-    bot = Bot(config.bot_token)
+    bot = Bot(config.bot_token, default=DefaultBotProperties(parse_mode="HTML", link_preview_is_disabled=True))
     dp = Dispatcher(db=db, config=config)
     dp.include_routers(business.router, user.router)
 
     await bot.set_my_commands([
-        BotCommand(command="start", description="Запуск и статус"),
-        BotCommand(command="settings", description="Настройки уведомлений"),
-        BotCommand(command="help", description="Как подключить"),
+        BotCommand(command="start", description="Главное меню"),
+        BotCommand(command="settings", description="Уведомления"),
     ])
+    try:
+        await bot.set_my_description(texts.DESCRIPTION)
+        await bot.set_my_short_description(texts.SHORT_DESCRIPTION)
+    except Exception as e:  # лимит на частые изменения — не критично
+        logging.warning("Не удалось обновить описание: %s", e)
 
     tasks = [asyncio.create_task(cleanup_loop(db, config.retention_days))]
     # RUN_SECONDS: корректно остановиться через N секунд (для GitHub Actions)

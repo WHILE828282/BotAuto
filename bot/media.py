@@ -14,19 +14,28 @@ SENDERS = {
     "sticker": ("send_sticker", "sticker", "sticker.webp"),
 }
 
+# как медиа называется внутри текста уведомления
 MEDIA_LABELS = {
-    "photo": "📷 Фото",
-    "video": "🎬 Видео",
-    "animation": "🎞 GIF",
-    "voice": "🎤 Голосовое",
-    "video_note": "⭕️ Кружок",
-    "audio": "🎵 Аудио",
-    "document": "📎 Файл",
-    "sticker": "🩷 Стикер",
+    "photo": "фото",
+    "video": "видео",
+    "animation": "гифка",
+    "voice": "голосовое",
+    "video_note": "кружок",
+    "audio": "аудио",
+    "document": "файл",
+    "sticker": "стикер",
 }
 
-# медиа, которые могут быть исчезающими (с таймером / view once)
-TIMED_TYPES = {"photo", "video", "voice", "video_note"}
+# заголовок для исчезающих медиа
+TIMED_TITLES = {
+    "photo": "Исчезающее фото",
+    "video": "Исчезающее видео",
+    "voice": "Исчезающее голосовое",
+    "video_note": "Исчезающий кружок",
+}
+TIMED_TYPES = set(TIMED_TITLES)
+
+NO_CAPTION = {"sticker", "video_note"}
 
 
 def extract_media(m: Message) -> tuple[str | None, str | None]:
@@ -52,10 +61,9 @@ async def send_media(
         buf = await bot.download_file(f.file_path)
         payload = BufferedInputFile(buf.read(), filename=filename)
     kwargs = {param: payload}
-    # стикеры и кружки не поддерживают подпись
-    if caption and media_type not in ("sticker", "video_note"):
+    if caption and media_type not in NO_CAPTION:
         kwargs["caption"] = caption[:1024]
-        kwargs["parse_mode"] = "HTML"
+    # у стикеров и кружков нет подписи — шлём текст перед ними
+    if caption and media_type in NO_CAPTION:
+        await bot.send_message(chat_id, caption)
     await getattr(bot, method_name)(chat_id, **kwargs)
-    if caption and media_type in ("sticker", "video_note"):
-        await bot.send_message(chat_id, caption, parse_mode="HTML")

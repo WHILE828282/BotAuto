@@ -1,70 +1,25 @@
 """Обработка Telegram Business: подключение, новые/изменённые/удалённые сообщения."""
-import html
 import logging
-import time
 
 from aiogram import Bot, Router
 from aiogram.types import BusinessConnection, BusinessMessagesDeleted, Message
 
+from .. import texts as t
 from ..db import Database, StoredMessage
-from ..media import MEDIA_LABELS, TIMED_TYPES, extract_media, send_media
+from ..media import MEDIA_LABELS, TIMED_TITLES, TIMED_TYPES, extract_media, send_media
 
 router = Router(name="business")
 log = logging.getLogger(__name__)
 
 
 def _name(m: Message) -> str:
-    u = m.from_user
-    if not u:
-        return m.chat.full_name or "Собеседник"
-    return u.full_name + (f" (@{u.username})" if u.username else "")
+    return m.from_user.full_name if m.from_user else (m.chat.full_name or "Собеседник")
 
 
-def _who(stored_name: str | None, from_id: int | None) -> str:
-    name = html.escape(stored_name or "Собеседник")
-    return f'<a href="tg://user?id={from_id}">{name}</a>' if from_id else name
-
-
-def _body(text: str | None, media_type: str | None) -> str:
-    parts = []
-    if media_type:
-        parts.append(MEDIA_LABELS.get(media_type, media_type))
-    if text:
-        parts.append(f"<blockquote>{html.escape(text)}</blockquote>")
-    return "\n".join(parts) or "<i>(пустое сообщение)</i>"
-
-
-@router.business_connection()
-async def on_connection(bc: BusinessConnection, bot: Bot, db: Database) -> None:
-    await db.upsert_connection(bc.id, bc.user.id, bc.is_enabled)
-    text = (
-        "✅ <b>Бот подключён!</b>\nТеперь я буду сообщать об удалённых и изменённых "
-        "сообщениях собеседников и сохранять исчезающие медиа."
-        if bc.is_enabled
-        else "❌ <b>Бот отключён</b> от вашего аккаунта. Подключить снова: "
-        "Настройки → Telegram Business → Чат-боты."
-    )
-    try:
-        await bot.send_message(bc.user_chat_id, text, parse_mode="HTML")
-    except Exception as e:  # пользователь мог не запускать бота
-        log.warning("Не удалось уведомить %s: %s", bc.user.id, e)
-
-
-@router.business_message()
-async def on_business_message(message: Message, bot: Bot, db: Database) -> None:
-    conn_id = message.business_connection_id
-    owner_id = await db.get_connection_owner(conn_id)
-    if owner_id is None:
-        return
-
-    # Сообщение от самого владельца: проверяем ответ на исчезающее медиа
-    if message.from_user and message.from_user.id == owner_id:
-        await _maybe_save_timed(message, bot, db, owner_id)
-        return
-
+def _stored(message: Message, created_at: int | None = None) -> StoredMessage:
     media_type, file_id = extract_media(message)
-    await db.save_message(StoredMessage(
-        connection_id=conn_id,
+    return StoredMessage(
+        connection_id=message.business_connection_id,
         chat_id=message.chat.id,
         message_id=message.message_id,
         from_id=message.from_user.id if message.from_user else None,
@@ -72,32 +27,52 @@ async def on_business_message(message: Message, bot: Bot, db: Database) -> None:
         text=message.text or message.caption,
         media_type=media_type,
         file_id=file_id,
-        created_at=int(time.time()),
-    ))
+        created_at=created_at or int(message.date.timestamp()),
+    )
+
+
+@router.business_connection()
+async def on_connection(bc: BusinessConnection, bot: Bot, db: Database) -> None:
+    await db.upsert_connection(bc.id, bc.user.id, bc.is_enabled)
+    try:
+        await bot.send_message(bc.user_chat_id, t.CONNECTED if bc.is_enabled else t.DISCONNECTED)
+    except Exception as e:  # пользователь мог не запускать бота
+        log.warning("Не удалось уведомить %s: %s", bc.user.id, e)
+
+
+@router.business_message()
+async def on_business_message(message: Message, bot: Bot, db: Database) -> None:
+    owner_id = await db.get_connection_owner(message.business_connection_id)
+    if owner_id is None:
+        return
+    # Сообщение владельца: проверяем, не ответ ли это на исчезающее медиа
+    if message.from_user and message.from_user.id == owner_id:
+        await _maybe_save_timed(message, bot, db, owner_id)
+        return
+    await db.save_message(_stored(message))
 
 
 async def _maybe_save_timed(message: Message, bot: Bot, db: Database, owner_id: int) -> None:
-    """Исчезающие (одноразовые / с таймером) медиа не приходят боту напрямую.
-    Если владелец ответит на такое сообщение, Telegram пришлёт его содержимое
-    в reply_to_message — тогда скачиваем и сохраняем."""
+    """Исчезающие медиа не приходят боту напрямую. Если владелец ответит
+    на такое сообщение, Telegram пришлёт его содержимое в reply_to_message."""
     reply = message.reply_to_message
     if not reply or (reply.from_user and reply.from_user.id == owner_id):
         return
     media_type, file_id = extract_media(reply)
     if media_type not in TIMED_TYPES:
         return
-    # Обычное медиа уже есть в кэше — значит, оно не исчезающее
+    # обычное медиа уже лежит в кэше — значит, оно не исчезающее
     if await db.get_message(message.business_connection_id, reply.chat.id, reply.message_id):
         return
-    settings = await db.get_settings(owner_id)
-    if not settings.save_timed:
+    if not (await db.get_settings(owner_id)).save_timed:
         return
-    caption = f"🔥 <b>Исчезающее медиа</b> от {_who(_name(reply), reply.from_user and reply.from_user.id)}"
+    sender = t.who(_name(reply), reply.from_user.id if reply.from_user else None)
+    caption = f"<b>{TIMED_TITLES[media_type]}</b> · {sender}"
     try:
         await send_media(bot, owner_id, media_type, file_id, caption, download=True)
-    except Exception as e:
-        log.exception("Не удалось сохранить исчезающее медиа: %s", e)
-        await bot.send_message(owner_id, "⚠️ Не удалось сохранить исчезающее медиа.")
+    except Exception:
+        log.exception("Не удалось сохранить исчезающее медиа")
+        await bot.send_message(owner_id, t.TIMED_FAILED)
 
 
 @router.edited_business_message()
@@ -108,35 +83,23 @@ async def on_edited(message: Message, bot: Bot, db: Database) -> None:
         return
 
     old = await db.get_message(conn_id, message.chat.id, message.message_id)
-    new_text = message.text or message.caption
-    media_type, file_id = extract_media(message)
+    new = _stored(message, created_at=old.created_at if old else None)
 
-    settings = await db.get_settings(owner_id)
-    if settings.notify_edits and old and (old.text != new_text or old.file_id != file_id):
-        text = (
-            f"✏️ {_who(old.from_name, old.from_id)} <b>изменил(а) сообщение</b>\n\n"
-            f"<b>Было:</b>\n{_body(old.text, old.media_type)}\n\n"
-            f"<b>Стало:</b>\n{_body(new_text, media_type)}"
-        )
-        await bot.send_message(owner_id, text[:4096], parse_mode="HTML")
-        # если заменили медиа — пришлём старое
-        if old.file_id and old.file_id != file_id:
-            try:
-                await send_media(bot, owner_id, old.media_type, old.file_id, "⬆️ Старое медиа")
-            except Exception as e:
-                log.warning("Не удалось отправить старое медиа: %s", e)
+    if old and (old.text != new.text or old.file_id != new.file_id):
+        if (await db.get_settings(owner_id)).notify_edits:
+            text = t.edited(
+                t.who(old.from_name, old.from_id),
+                t.quote(old.text, MEDIA_LABELS.get(old.media_type), strike=True),
+                t.quote(new.text, MEDIA_LABELS.get(new.media_type)),
+            )
+            await bot.send_message(owner_id, text[:4096])
+            if old.file_id and old.file_id != new.file_id:
+                try:
+                    await send_media(bot, owner_id, old.media_type, old.file_id, "<i>до замены</i>")
+                except Exception as e:
+                    log.warning("Не удалось отправить старое медиа: %s", e)
 
-    await db.save_message(StoredMessage(
-        connection_id=conn_id,
-        chat_id=message.chat.id,
-        message_id=message.message_id,
-        from_id=message.from_user.id if message.from_user else None,
-        from_name=_name(message),
-        text=new_text,
-        media_type=media_type,
-        file_id=file_id,
-        created_at=old.created_at if old else int(time.time()),
-    ))
+    await db.save_message(new)
 
 
 @router.deleted_business_messages()
@@ -144,23 +107,52 @@ async def on_deleted(event: BusinessMessagesDeleted, bot: Bot, db: Database) -> 
     owner_id = await db.get_connection_owner(event.business_connection_id)
     if owner_id is None:
         return
-    settings = await db.get_settings(owner_id)
+    notify = (await db.get_settings(owner_id)).notify_deletes
 
+    found: list[StoredMessage] = []
     for mid in event.message_ids:
         old = await db.get_message(event.business_connection_id, event.chat.id, mid)
-        if not old:
-            continue
-        await db.delete_message(event.business_connection_id, event.chat.id, mid)
-        if not settings.notify_deletes:
-            continue
-        header = f"🗑 {_who(old.from_name, old.from_id)} <b>удалил(а) сообщение</b>"
-        if old.file_id:
-            caption = header + (f"\n\n<blockquote>{html.escape(old.text)}</blockquote>" if old.text else "")
-            try:
-                await send_media(bot, owner_id, old.media_type, old.file_id, caption)
-                continue
-            except Exception as e:
-                log.warning("Не удалось переслать удалённое медиа: %s", e)
-        await bot.send_message(
-            owner_id, f"{header}\n\n{_body(old.text, old.media_type)}"[:4096], parse_mode="HTML"
-        )
+        if old:
+            found.append(old)
+            await db.delete_message(event.business_connection_id, event.chat.id, mid)
+    if not notify or not found:
+        return
+
+    found.sort(key=lambda m: m.message_id)
+    sender = t.who(found[0].from_name, found[0].from_id)
+    media = [m for m in found if m.file_id]
+    plain = [m for m in found if not m.file_id]
+
+    # Одно сообщение — подробно; несколько — одним списком, чтобы не спамить
+    if len(found) == 1:
+        m = found[0]
+        if m.file_id:
+            if await _try_send_media(bot, owner_id, m, t.deleted(sender, t.quote(m.text) if m.text else "", m.created_at)):
+                return
+        body = t.quote(m.text, MEDIA_LABELS.get(m.media_type))
+        await bot.send_message(owner_id, t.deleted(sender, body, m.created_at)[:4096])
+        return
+
+    chunk = t.deleted_bulk_header(sender, len(found))
+    for m in plain:
+        part = "\n" + t.quote(m.text)
+        if len(chunk) + len(part) > 4000:
+            await bot.send_message(owner_id, chunk)
+            chunk = ""
+        chunk += part
+    if media:
+        n = len(media)
+        chunk += f"\n<i>+ {n} {t.plural(n, 'вложение', 'вложения', 'вложений')} ниже</i>"
+    await bot.send_message(owner_id, chunk)
+    for m in media:
+        if not await _try_send_media(bot, owner_id, m, t.quote(m.text) if m.text else None):
+            await bot.send_message(owner_id, t.quote(m.text, MEDIA_LABELS.get(m.media_type)))
+
+
+async def _try_send_media(bot: Bot, chat_id: int, m: StoredMessage, caption: str | None) -> bool:
+    try:
+        await send_media(bot, chat_id, m.media_type, m.file_id, caption)
+        return True
+    except Exception as e:
+        log.warning("Не удалось переслать удалённое медиа: %s", e)
+        return False
