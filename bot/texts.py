@@ -91,9 +91,9 @@ def body(text: str | None, media_label: str | None = None) -> str:
 
 
 def quote(text: str | None, media_label: str | None = None) -> str:
-    inner = body(text, media_label)
-    tag = "blockquote expandable" if len(inner) > 400 else "blockquote"
-    return f"<{tag}>{inner}</{tag.split()[0]}>"
+    """Текст сообщения обычным шрифтом, отдельным абзацем (без цитаты —
+    в Telegram цитаты рендерятся мелко)."""
+    return f"\n{body(text, media_label)}\n\n"
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -108,42 +108,41 @@ def footer(sent_at: int, action: str) -> str:
     return f"<i>отправлено {when(sent_at)} · {action} {now_hm()}</i>"
 
 
-# 🗑 Ильдар · удалено
-#  ┃ текст
+# 🗑 Ильдар К · удалено
+#
+# текст сообщения
+#
 # отправлено 14:02 · удалено 14:05
 def deleted(sender: str, quoted: str, sent_at: int) -> str:
     return f"🗑 <b>{sender}</b> · удалено\n{quoted}{footer(sent_at, 'удалено')}"
 
 
 def deleted_caption(sender: str, text: str | None, sent_at: int) -> str:
-    return deleted(sender, quote(text) if text else "", sent_at)
+    return deleted(sender, quote(text) if text else "\n", sent_at)
 
 
-# 🗑 Ильдар · удалено 3 сообщения
-#  ┃ 14:02  первое
-#  ┃ 14:03  второе
+# 🗑 Ильдар К · удалено 3 сообщения
+#
+# 14:10 — первое
+# 14:11 — второе
 def deleted_bulk(sender: str, items: list[tuple[int, str | None, str | None]]) -> str:
     n = len(items)
-    lines = [f"<code>{when(ts)}</code>  {body(text, ml)}" for ts, text, ml in items]
-    inner = "\n".join(lines)
-    tag = "blockquote expandable" if n > 4 or len(inner) > 400 else "blockquote"
+    lines = "\n".join(f"<i>{when(ts)}</i> — {body(text, ml)}" for ts, text, ml in items)
     return (
-        f"🗑 <b>{sender}</b> · удалено {n} {plural(n, 'сообщение', 'сообщения', 'сообщений')}\n"
-        f"<{tag}>{inner}</blockquote>"
-        f"<i>удалено {now_hm()}</i>"
+        f"🗑 <b>{sender}</b> · удалено {n} {plural(n, 'сообщение', 'сообщения', 'сообщений')}\n\n"
+        f"{lines}\n\n<i>удалено {now_hm()}</i>"
     )
 
 
-# ✏️ Ильдар · изменено
-# было
-#  ┃ старый текст
-# стало
-#  ┃ новый текст
+# ✏️ Ильдар К · изменено
+#
+# Было: старый текст
+# Стало: новый текст
 def edited(sender: str, old: str, new: str, sent_at: int) -> str:
     return (
-        f"✏️ <b>{sender}</b> · изменено\n"
-        f"<i>было</i>\n{old}"
-        f"<i>стало</i>\n{new}"
+        f"✏️ <b>{sender}</b> · изменено\n\n"
+        f"<b>Было:</b> {old.strip()}\n"
+        f"<b>Стало:</b> {new.strip()}\n\n"
         f"{footer(sent_at, 'изменено')}"
     )
 
