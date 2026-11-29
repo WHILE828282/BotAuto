@@ -2,13 +2,20 @@
 from aiogram import Bot, F, Router
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.filters import Command, CommandStart
-from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
+from pathlib import Path
+
+from aiogram.types import (
+    CallbackQuery, FSInputFile, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message,
+)
 
 from .. import texts as t
 from ..config import Config
 from ..db import Database, UserSettings
 
 router = Router(name="user")
+
+BANNER = Path(__file__).resolve().parents[2] / "assets" / "banner.png"
+_banner_id: str | None = None  # после первой отправки шлём по file_id
 router.message.filter(F.chat.type == "private")
 
 
@@ -55,7 +62,19 @@ async def render(page: str, user_id: int, db: Database, bot: Bot) -> tuple[str, 
 async def cmd_start(message: Message, db: Database, bot: Bot) -> None:
     await db.ensure_user(message.from_user.id)
     text, markup = await render("home", message.from_user.id, db, bot)
-    await message.answer(text, reply_markup=markup)
+    await send_with_banner(message, text, markup)
+
+
+async def send_with_banner(message: Message, text: str, markup: InlineKeyboardMarkup) -> None:
+    global _banner_id
+    if not BANNER.exists():
+        await message.answer(text, reply_markup=markup)
+        return
+    sent = await message.answer_photo(
+        _banner_id or FSInputFile(BANNER), caption=text, reply_markup=markup
+    )
+    if sent.photo:
+        _banner_id = sent.photo[-1].file_id
 
 
 @router.message(Command("settings"))
@@ -72,7 +91,10 @@ async def cmd_help(message: Message, db: Database, bot: Bot) -> None:
 
 async def _show(cb: CallbackQuery, text: str, markup: InlineKeyboardMarkup) -> None:
     try:
-        await cb.message.edit_text(text, reply_markup=markup)
+        if cb.message.photo:
+            await cb.message.edit_caption(caption=text, reply_markup=markup)
+        else:
+            await cb.message.edit_text(text, reply_markup=markup)
     except TelegramBadRequest:  # "message is not modified"
         pass
     await cb.answer()
