@@ -47,7 +47,7 @@ def home_kb(connected: bool) -> InlineKeyboardMarkup:
 
 def settings_kb(s: UserSettings) -> InlineKeyboardMarkup:
     def row(label: str, on: bool, field: str) -> list[Btn]:
-        return [Btn(text=f"{label}  {'●' if on else '○'}", callback_data=f"t:{field}")]
+        return [Btn(text=f"{label}  {'✅' if on else '❌'}", callback_data=f"t:{field}")]
 
     return kb(
         row("Удалённые", s.notify_deletes, "notify_deletes"),
