@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="640" viewBox="0 0 640 640">
+  <defs>
+    <radialGradient id="bg" cx="35%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="0.55" stop-color="#5B21B6"/>
+      <stop offset="1" stop-color="#1E1B4B"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FDE68A"/>
+      <stop offset="1" stop-color="#F59E0B"/>
+    </linearGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#0B0720" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+  <rect width="640" height="640" fill="url(#bg)"/>
+  <!-- soft glow -->
+  <circle cx="320" cy="350" r="210" fill="#A78BFA" opacity="0.18"/>
+
+  <!-- chat bubble -->
+  <g filter="url(#sh)">
+    <path d="M175 230 h290 a45 45 0 0 1 45 45 v150 a45 45 0 0 1 -45 45 h-150 l-70 55 v-55 h-70 a45 45 0 0 1 -45 -45 v-150 a45 45 0 0 1 45 -45z" fill="#FFFFFF"/>
+  </g>
+
+  <!-- trash can -->
+  <g fill="#5B21B6">
+    <rect x="258" y="276" width="124" height="20" rx="10"/>
+    <rect x="300" y="258" width="40" height="22" rx="8"/>
+    <path d="M272 306 h96 l-10 118 a14 14 0 0 1 -14 13 h-48 a14 14 0 0 1 -14 -13 z"/>
+  </g>
+  <g stroke="#FFFFFF" stroke-width="9" stroke-linecap="round" opacity="0.9">
+    <path d="M300 330 v80"/><path d="M320 330 v80"/><path d="M340 330 v80"/>
+  </g>
+  <!-- restore badge -->
+  <g filter="url(#sh)">
+    <circle cx="408" cy="418" r="48" fill="url(#gold)" stroke="#FFFFFF" stroke-width="8"/>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M386 420 a23 23 0 1 0 8 -18"/>
+    <path d="M388 386 l5 18 l18 -4"/>
+  </g>
+  <!-- crown -->
+  <g filter="url(#sh)">
+    <path d="M222 205 l-14 -88 l58 46 l54 -78 l54 78 l58 -46 l-14 88 z" fill="url(#gold)" stroke="#B45309" stroke-width="6" stroke-linejoin="round"/>
+    <rect x="218" y="196" width="204" height="26" rx="10" fill="url(#gold)" stroke="#B45309" stroke-width="6"/>
+    <circle cx="208" cy="113" r="13" fill="#FDE68A" stroke="#B45309" stroke-width="5"/>
+    <circle cx="320" cy="80" r="15" fill="#FDE68A" stroke="#B45309" stroke-width="5"/>
+    <circle cx="432" cy="113" r="13" fill="#FDE68A" stroke="#B45309" stroke-width="5"/>
+    <circle cx="320" cy="160" r="12" fill="#EC4899"/>
+  </g>
+</svg>
